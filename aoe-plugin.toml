@@ -76,6 +76,16 @@ contains = "enter submit · ↑/↓ scroll"
 status = "waiting"
 regex = '(?im)^\s*│.*(?:navigate|scroll|select|confirm|open).*(?:\besc\b|⎋|cancel).*│\s*$'
 
+# OMP 19.5 ask forms end in a key-hinted footer. The words stay fixed while the
+# key glyphs follow the active keymap and symbol preset.
+[[agent_integrations.detection.pane]]
+status = "waiting"
+regex = '(?m)[^\s·]+[ \t]+(?:submit|choose|next)\b(?:[^\n·]*·[^\n·]*[^\s·]+[ \t]+note\b)?[^\n·]*·[^\n·]*[^\s·]+[ \t]+move\b[^\n·]*·[^\n·]*[^\s·]+[ \t]+next field\b[^\n·]*·[^\n·]*[^\s·]+[ \t]+composer\b'
+
+[[agent_integrations.detection.pane]]
+status = "waiting"
+regex = '(?m)[^\s·]+[ \t]+highlight\b[^\n·]*·[^\n·]*[^\s·]+[ \t]+choose\b(?:[^\n·]*·[^\n·]*[^\s·]+[ \t]+note\b)?[^\n·]*·[^\n·]*[^\s·]+[ \t]+close\b'
+
 [[agent_integrations.detection.pane]]
 status = "running"
 regex = '(?i)retrying\s+\(\d+/\d+\)\s+in\s+\d+'

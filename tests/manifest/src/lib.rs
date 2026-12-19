@@ -153,6 +153,8 @@ mod tests {
             AgentIntegrationStatus::Waiting,
             AgentIntegrationStatus::Waiting,
             AgentIntegrationStatus::Waiting,
+            AgentIntegrationStatus::Waiting,
+            AgentIntegrationStatus::Waiting,
             AgentIntegrationStatus::Running,
             AgentIntegrationStatus::Running,
             AgentIntegrationStatus::Running,
@@ -238,6 +240,51 @@ mod tests {
             (
                 "│ ↑/↓ navigate · esc cancel │",
                 Some(AgentIntegrationStatus::Waiting),
+            ),
+            // OMP 19.5 ask-form footers, with fixed words around themed keys.
+            (
+                "⏎ submit · n note · ↑/↓ move · ⇥ next field · ⎋ composer",
+                Some(AgentIntegrationStatus::Waiting),
+            ),
+            (
+                "␣ toggle · ⏎ next · n note · ↑/↓ move · ⇥ next field · ⎋ composer",
+                Some(AgentIntegrationStatus::Waiting),
+            ),
+            (
+                "↑/↓ highlight · ⏎ choose · n note · ⎋ close",
+                Some(AgentIntegrationStatus::Waiting),
+            ),
+            // Other footer variants: ASCII key names, extra field actions, and hide/question hints.
+            (
+                "Enter submit · Up/Down move · Tab next field · Esc composer",
+                Some(AgentIntegrationStatus::Waiting),
+            ),
+            (
+                "Space toggle · Enter next · n note · Up/Down move · Tab next field · Esc composer · alt+h hide",
+                Some(AgentIntegrationStatus::Waiting),
+            ),
+            (
+                "type your own · Enter next · Up/Down move · Tab next field · Esc composer",
+                Some(AgentIntegrationStatus::Waiting),
+            ),
+            // The footer words alone, or prose that resembles them, are not a prompt.
+            ("move composer submit", None),
+            (
+                "Next steps · move Composer into the tools directory.",
+                None,
+            ),
+            (
+                "Highlight the changes · choose which files to close.",
+                None,
+            ),
+            // Neither prose example may mask a live loader.
+            (
+                "⠋ Working… ⟦esc⟧\nNext steps · move Composer into the tools directory.",
+                Some(AgentIntegrationStatus::Running),
+            ),
+            (
+                "⠋ Working… ⟦esc⟧\nHighlight the changes · choose which files to close.",
+                Some(AgentIntegrationStatus::Running),
             ),
             (
                 "retrying (2/3) in 30s",
