@@ -47,58 +47,113 @@ target = "extensions/agent-of-empires-omp.ts"
 # rules read the pane whenever that report is missing or stale.
 mode = "native_or_pane"
 
+# The host reads the whole capture and takes the first rule that matches. The lowest
+# marker on screen must win, as in core's omp detector, and a regex has no lookahead.
+# So an error or prompt rule matches down to the last row (`\z`) and accepts only rows
+# whose first characters cannot open a newer marker: no loader glyph, interrupt row,
+# retry label or, for a prompt, composer top. A loader rule stops at an error or selected
+# row the same way. The other activity rules come last and only need to sit near the
+# bottom. The private-use glyph beside `⎋` is U+F12B7, the Nerd Font Esc key.
+
+# A loader below any prompt footer: the prompt was answered and a new turn runs.
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '(?im)\b(?:esc|cancel|composer|close|scroll)\b.*(?:\n.*)*?\n\s*(?:[^\w\s•※❯>│┃▏▎\x{f054}\x{f111}]+ .*(?:⟦esc⟧|⟨esc⟩|\[esc]|to\s+cancel\))|processing… ).*(?:\n\s*(?:[^\s│|ed]|[│|] *[^\s❯>]|e[^r]|d[^i]).*){0,4}\s*\z'
+
+# An ask footer, unless the composer is back below it.
+[[agent_integrations.detection.pane]]
+status = "waiting"
+regex = '(?im)^[^╰]*(?:prompt to answer|enter (?:select · n note|submit · ↑/↓ scroll)|space toggle · enter).*(?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕✖✘+er╭]|\+\S*$|e[^rs]|r[^e]|re[^t]|[⎋󱊷] wai|[⠁-⣿] \d|╭─* [⠁-⣿]).*){0,9}\s*\z'
+
+# OMP 19.5 ask forms, live above the composer their footer names. Its words stay fixed
+# while the key glyphs follow the active keymap and symbol preset.
+[[agent_integrations.detection.pane]]
+status = "waiting"
+regex = '(?im)^.*\S (?:submit|choose|next)\b.*·.*\S move\b.*·.*\S next field\b.*·.*\S composer\b.*(?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕✖✘+erp\\-]|\+\S*$|e[^rs]|r[^e]|re[^t]|[⎋󱊷] wai|[⠁-⣿] \d|p[^r]).*){0,8}\s*\z'
+
+[[agent_integrations.detection.pane]]
+status = "waiting"
+regex = '(?im)^.*\S highlight\b.*·.*\S choose\b.*·.*\S close\b.*(?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕✖✘+erp\\-]|\+\S*$|e[^rs]|r[^e]|re[^t]|[⎋󱊷] wai|[⠁-⣿] \d|p[^r]).*){0,8}\s*\z'
+
+# A question the user hid is still pending, above the composer.
+[[agent_integrations.detection.pane]]
+status = "waiting"
+regex = '(?im)^\s*Ask (?:\(\d+s\) )?hidden:.*(?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕✖✘+erp\\-]|\+\S*$|e[^rs]|r[^e]|re[^t]|[⎋󱊷] wai|[⠁-⣿] \d|p[^r]).*){1,20}\s*\z'
+
+# A loader: a frame glyph opening a line (braille, ASCII, or symbolic but not one of
+# omp's bullets or borders) with the interrupt hint on it or wrapped onto the next one,
+# and no error or selected row below.
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '(?im)^\s*(?:[-\\|/]|[^\x00-\x7F\w\s•\x{f111}※❯\x{f054}│┃▏▎][^\w\s]*) .*(?:⟦esc⟧|⟨esc⟩|\[esc]|to\s+cancel\)).*(?:\n\s*(?:[^\s│|ed]|[│|] *[^\s❯>]|e[^r]|d[^i]).*){0,4}\s*\z'
+
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '(?im)^\s*(?:[-\\|/]|[^\x00-\x7F\w\s•\x{f111}※❯\x{f054}│┃▏▎][^\w\s]*) .*(?:[^.!?:;\s]|\.\.\.) *\n +.*(?:⟦esc⟧|⟨esc⟩|\[esc]|to\s+cancel\)).*(?:\n\s*(?:[^\s│|ed]|[│|] *[^\s❯>]|e[^r]|d[^i]).*){0,3}\s*\z'
+
+# Maintenance and retry rows below the error banner, which carry no interrupt hint.
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '(?im)^\s*(?:[⠁-⣿] [^\d\s].*(?:…|\.\.\.)|[^\x00-\x7F\w\s•※❯▏▎▐─-╿] .*(?:\n .*)?to\s+cancel\))\s*$(?:\n\s*(?:[^\s│|ed]|[│|] *[^\s❯>]|e[^r]|d[^i]).*){0,20}\s*\z'
+
+# A terminal retry error, not one quoted in a draft or a panel.
 [[agent_integrations.detection.pane]]
 status = "error"
-contains = "error: retry budget exhausted"
+regex = '(?im)^[^│|▐▎❯╰\n]*error: retry (?:budget exhausted|failed after).*(?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕/│|erp]|[│|] *[^\s❯>]|/\S|e[^s]|r[^e]|re[^t]|p[^r]).*){0,5}\s*\z'
+
+# The error banner's dismissal line, which a narrow pane wraps. Its closing border shows
+# the banner is still up, whatever an extension prints below the composer.
+[[agent_integrations.detection.pane]]
+status = "error"
+regex = '(?im)^\s*dismissed when you\s+send your\s+next\s+message.*(?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕/│|erp]|[│|] *[^\s❯>]|/\S|e[^s]|r[^e]|re[^t]|p[^r]).*){0,5}\s*\z'
 
 [[agent_integrations.detection.pane]]
 status = "error"
-contains = "error: retry failed after"
+regex = '(?im)^\s*dismissed when you\s+send your\s+next\s+message\.\s*\n\s*[-─]{3,}(?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕/│|erp]|[│|] *[^\s❯>]|/\S|e[^s]|r[^e]|re[^t]|p[^r]).*){0,20}\s*\z'
 
-# An ask panel, an approval dialog and a selector all end in a modal footer.
+# An ask panel, which stays live above the composer.
 [[agent_integrations.detection.pane]]
 status = "waiting"
-contains = "current prompt to answer"
+regex = '(?im)^\s*[╭+][─=-]* *ask\b.*(?:\n\s*[│|├+].*)*(?:esc|⎋|cancel|answer|scroll).*(?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕✖✘+er]|\+\S*$|e[^rs]|r[^e]|re[^t]|[⎋󱊷] wai|[⠁-⣿] \d).*){0,4}\s*\z'
 
+# A panel's key footer inside its border, an ASCII selector, and a question dialog,
+# unless the composer is back below. A composer's bottom border holds a space or draft.
 [[agent_integrations.detection.pane]]
 status = "waiting"
-contains = "enter select · n note"
-
-[[agent_integrations.detection.pane]]
-status = "waiting"
-contains = "space toggle · enter "
+regex = '(?im)^\s*[│|].*(?:navigate|scroll|select|confirm|open|toggle).*(?:\besc\b|⎋|󱊷|cancel).*[│|](?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕+er╭╰]|\+\S*$|e[^rs]|r[^e]|re[^t]|[⎋󱊷] wai|(?:╭─* )?[⠁-⣿] \d|╰─*(?:╯|$)).*){0,20}\s*\z'
 
 [[agent_integrations.detection.pane]]
 status = "waiting"
-contains = "enter submit · ↑/↓ scroll"
+regex = '(?im)^\s*│ *(?:esc|⎋|󱊷) to paste.*│(?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕+er╭╰]|\+\S*$|e[^rs]|r[^e]|re[^t]|[⎋󱊷] wai|(?:╭─* )?[⠁-⣿] \d|╰─*(?:╯|$)).*){0,20}\s*\z'
 
 [[agent_integrations.detection.pane]]
 status = "waiting"
-regex = '(?im)^\s*│.*(?:navigate|scroll|select|confirm|open).*(?:\besc\b|⎋|cancel).*│\s*$'
+regex = '(?im)^\s*[│|] *\S+ submit {2,}\S+ cancel\b.*(?:\n\s*(?:[^\s⎋󱊷⠁-⣿○-◕+er╭╰]|\+\S*$|e[^rs]|r[^e]|re[^t]|[⎋󱊷] wai|(?:╭─* )?[⠁-⣿] \d|╰─*(?:╯|$)).*){0,20}\s*\z'
 
-# OMP 19.5 ask forms end in a key-hinted footer. The words stay fixed while the
-# key glyphs follow the active keymap and symbol preset.
+# The retry countdown, which a narrow pane wraps, and omp's retry labels.
 [[agent_integrations.detection.pane]]
-status = "waiting"
-regex = '(?m)[^\s·]+[ \t]+(?:submit|choose|next)\b(?:[^\n·]*·[^\n·]*[^\s·]+[ \t]+note\b)?[^\n·]*·[^\n·]*[^\s·]+[ \t]+move\b[^\n·]*·[^\n·]*[^\s·]+[ \t]+next field\b[^\n·]*·[^\n·]*[^\s·]+[ \t]+composer\b'
-
-[[agent_integrations.detection.pane]]
-status = "waiting"
-regex = '(?m)[^\s·]+[ \t]+highlight\b[^\n·]*·[^\n·]*[^\s·]+[ \t]+choose\b(?:[^\n·]*·[^\n·]*[^\s·]+[ \t]+note\b)?[^\n·]*·[^\n·]*[^\s·]+[ \t]+close\b'
+status = "running"
+regex = '(?im)retrying\s+\(\d+/\d+\)\s+in\s+\d[\d.hm]*\s*s?\s*(?:…|$).*(?:\n.*){0,6}\s*\z'
 
 [[agent_integrations.detection.pane]]
 status = "running"
-regex = '(?i)retrying\s+\(\d+/\d+\)\s+in\s+\d+'
+regex = '(?im)(?:retrying \d+/\d+ (?:in (?:\d+(?:\.\d+)?ms|\d+\.\d+s|\d+m(?:\d+s)?|\d+h(?:\d+m)?|\d+d(?:\d+h)?)|now):|attempt \d+/\d+ ·).*(?:\n.*){0,11}\s*\z'
 
-# A loader frame glyph opening a line, plus the interrupt hint on that line.
+# An interrupt row above the status line's or band's turn timer.
 [[agent_integrations.detection.pane]]
 status = "running"
-regex = '(?m)^\s*(?:[\x{2800}-\x{28FF}]|[-\\|/])[^\S\r\n]+\S.*(?:⟦esc⟧|⟨esc⟩|\[esc\]|\(esc to cancel\))'
+regex = '(?im)^\s*(?:⎋|󱊷|esc|cancel|\S*\+\S*) +\S.*(?:\n.*){0,6}?\n[^\w\n]*[⠁-⣿/\\|-] +\d+[smh]\b.*(?:\n\s*[^\s╭].*){0,20}\s*\z'
+
+# An interrupt row on omp's two-space margin right above the composer.
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '(?im)^  (?:⎋|󱊷|esc|cancel)(?: +(?:[^\st]|t[^o]).*)?\s*\n[╰❯▐▎].*(?:\n.*){0,16}\s*\z'
+
+# A bottom interrupt row on its own, and the spinner-free Processing footer.
+[[agent_integrations.detection.pane]]
+status = "running"
+regex = '(?im)^[^\S\n]*(?:⎋|esc)[^\S\n]+working(?:…|\.\.\.)?[^\S\n]*(?:\n.*){0,2}\s*\z'
 
 [[agent_integrations.detection.pane]]
 status = "running"
-regex = '(?im)^\s*(?:⎋|esc)\s+working(?:…|\.\.\.)?\s*$'
-
-[[agent_integrations.detection.pane]]
-status = "running"
-regex = '(?im)^\s*processing…\s+⟦esc⟧\s*$'
+regex = '(?im)^[^\S\n]*processing…[^\S\n]+⟦esc⟧[^\S\n]*(?:\n.*){0,2}\s*\z'

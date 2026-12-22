@@ -142,43 +142,10 @@ mod tests {
         let detection = integration.detection.as_ref().expect("detection");
         assert_eq!(detection.mode, AgentDetectionMode::NativeOrPane);
         let pane = detection.pane.as_deref().expect("pane rules");
-        // Error, then the modal footers, then the activity hints, in that order:
-        // a live prompt is answered before a stale countdown is believed.
-        let statuses: Vec<_> = pane.iter().map(|rule| rule.status).collect();
-        let expected = [
-            AgentIntegrationStatus::Error,
-            AgentIntegrationStatus::Error,
-            AgentIntegrationStatus::Waiting,
-            AgentIntegrationStatus::Waiting,
-            AgentIntegrationStatus::Waiting,
-            AgentIntegrationStatus::Waiting,
-            AgentIntegrationStatus::Waiting,
-            AgentIntegrationStatus::Waiting,
-            AgentIntegrationStatus::Waiting,
-            AgentIntegrationStatus::Running,
-            AgentIntegrationStatus::Running,
-            AgentIntegrationStatus::Running,
-            AgentIntegrationStatus::Running,
-        ];
-        assert_eq!(statuses, expected);
         for (index, rule) in pane.iter().enumerate() {
             assert!(
                 rule.matcher().is_ok(),
                 "pane rule {index} must carry exactly one matcher"
-            );
-        }
-        for marker in [
-            "error: retry budget exhausted",
-            "error: retry failed after",
-            "current prompt to answer",
-            "enter select · n note",
-            "space toggle · enter ",
-            "enter submit · ↑/↓ scroll",
-        ] {
-            assert!(
-                pane.iter()
-                    .any(|rule| rule.contains.as_deref() == Some(marker)),
-                "the manifest must keep the {marker:?} marker"
             );
         }
         assert!(integration.reply_fallback.is_none());
@@ -319,6 +286,167 @@ mod tests {
             ("╭────────────╮\n│ >          │\n╰────────────╯", None),
         ] {
             assert_eq!(declared_status(pane, screen), expected, "{screen:?}");
+        }
+    }
+
+    /// Screens built from core's omp detector tests, read as core reads them without a
+    /// pane title. Groups 1 to 7 are the misreads of plugin-omp#40, each with the
+    /// opposite order beside it; the later groups say where core has no answer.
+    #[test]
+    fn pane_rules_read_screens_as_core_does() {
+        use AgentIntegrationStatus::{Error, Idle, Running, Waiting};
+        let manifest: PluginManifest = toml::from_str(include_str!("../../../aoe-plugin.toml"))
+            .expect("plugin manifest must parse");
+        let pane = manifest.agent_integrations[0]
+            .detection
+            .as_ref()
+            .and_then(|detection| detection.pane.as_deref())
+            .expect("pane rules");
+        let composer = "╭── π  > GPT-5.6 Sol ─╮\n╰─                   ─╯";
+        let approval = "╭─ Allow tool: bash ───────────────────────────────────────╮\n│                                                          │\n│ Command: echo approval-probe                             │\n│                                                          │\n│  ❯ Approve                                               │\n│    Deny                                                  │\n│                                                          │\n│ up/down navigate  enter select  esc cancel               │\n│                                                          │\n╰──────────────────────────────────────────────────────────╯";
+        let confirm = "╭─ Confirm operation ─────────────────────────────────────╮\n│                                                         │\n│  ❯ Yes                                                  │\n│    No                                                   │\n│                                                         │\n│ ↑/↓ navigate  ⏎ select  ⎋ cancel                        │\n│                                                         │\n╰─────────────────────────────────────────────────────────╯";
+        let selector = "│ ❯ Approve │\n│ Deny │\n│ up/down navigate  enter select  esc cancel │";
+        let statusline = "⎋ Working…\n⠏ 1s · 🖥 host";
+        let band = "⎋ Working…\n⠸ 1s > model status";
+        let error = "Error: Retry budget exhausted after 10 retries";
+        let dismissed = " Dismissed when you send your next message.";
+        let rule = "─".repeat(24);
+        let over = |lines: &str| format!("{lines}\n{composer}");
+        let sym = "◐ Locating audit config files ⟦esc⟧";
+        let failed = "Error: Retry failed after 10 attempts";
+        let ask = "╭─ Ask ────────────────────────────────────────╮\n│ Enter select · n note · ↑/↓ move · Esc       │\n╰──────────────────────────────────────────────╯";
+        let ascii = "+-- Continue? ----------------+\n| > Yes                      |\n|   No                       |\n| up/down navigate  enter select  esc cancel |\n+----------------------------+";
+        let question = "╭─ Question ─────╮\n│ > Proceed     │\n│   Stop        │\n│ Enter submit  Esc cancel │\n╰───────────────╯";
+        let form = "⏎ submit · n note · ↑/↓ move · ⇥ next field · ⎋ composer";
+        let choice = "↑/↓ highlight · ⏎ choose · n note · ⎋ close";
+        let plugin = "PLUGIN\n".repeat(12);
+        let footer = "│ Enter submit · ↑/↓ scroll │\n╰──────────────╯";
+        let cases: Vec<(&str, String, Option<AgentIntegrationStatus>)> = vec![
+            // 1. An interrupt row other than `⎋ Working…`, above the turn timer.
+            ("interrupt row", "  ⎋ Running tests\n── ⚙ 1 · Test · ⏱ 4s ──\n❯\n⠦ 5s · 🖥 host".into(), Some(Running)),
+            ("interrupt row over band", "  ⎋ Working…\n ⠦ 6s > ⬢ Sonnet > 🗺 Plan\n╰─ Ask anything ─╯".into(), Some(Running)),
+            // 2. An answered approval with newer activity, or the composer, below it.
+            ("activity below answered selector", format!("{selector}\n⎋ Running tests\n❯\n───────────────\n ⠏ 28s · 🖥 host"), Some(Running)),
+            ("loader below answered approval", format!("{approval}\n⠋ Working… ⟦esc⟧\n{composer}"), Some(Running)),
+            ("composer below answered selector", format!("{confirm}\n╭── π > GPT-6-Sol ─╮\n╰─ ─╯"), None),
+            ("live selector below interrupt row", format!("⎋ Running tests\n{selector}\n❯\n───────────────\n ⠏ 28s · 🖥 host"), Some(Waiting)),
+            ("live approval below loader", format!("⠸ Working… ⟦esc⟧\n{approval}"), Some(Waiting)),
+            ("live selector above blocked band", format!("{confirm}\n  ⎋ Waiting\n╭── ⠋ 16s > model status ─╮\n╰─"), Some(Waiting)),
+            // 3. A new turn below an old terminal error.
+            ("statusline below error", format!("{error}\n{statusline}\n❯\n╰─"), Some(Running)),
+            ("band below error", format!("{error}\n{band}\n╰─"), Some(Running)),
+            ("loader below error", format!("{error}\n⠹ Reading audit fixtures ⟨esc⟩\n╭── π ─╮\n╰─ ─╯"), Some(Running)),
+            ("error below statusline", format!("{statusline}\n╰─\n{error}"), Some(Error)),
+            ("error below loader", format!("⠹ Reading audit fixtures ⟨esc⟩\n{error}"), Some(Error)),
+            ("live approval below error", format!(" {error}: …\n{approval}"), Some(Waiting)),
+            ("error below approval", format!("{approval}\n{error}"), Some(Error)),
+            // 4. A symbolic loader frame, and one whose hint wraps.
+            ("symbolic loader", over("◐ Locating audit config files ⟦esc⟧"), Some(Running)),
+            ("wrapped symbolic loader", over("◐ Locating audit config files in parent tree\n ⟦esc⟧"), Some(Running)),
+            ("wrapped maintenance", over("⠼ Compacting context...\n (esc to cancel)"), Some(Running)),
+            ("bullet before hint", over("• The interrupt key is [esc]"), None),
+            ("recap before hint", over("※ Working… ⟦esc⟧"), None),
+            ("sentence before wrapped hint", over("✓ Done with step 3.\n See docs: press [esc]"), None),
+            ("blank row before hint", over("→ Some heading\n\n The cancel key is [esc]"), None),
+            ("symbolic prose", over("◐ Working through the explanation"), None),
+            // 5. The provider error banner and omp's retry labels.
+            ("retry label", over("retrying 2/3 in 5.0s: 429 Too Many Requests (rate limited)."), Some(Running)),
+            ("retry label now", over("└─ retrying 2/3 now: 429 Too Many Requests (rate limited)."), Some(Running)),
+            ("countdown below banner", format!("{rule}\n ✖ 429 Too Many Requests.\n{dismissed}\n{rule}\n⠋ Retrying (2/3) in 30s… (esc to cancel)\n{composer}"), Some(Running)),
+            ("banner", format!("{rule}\n ✖ 429 Too Many Requests.\n{dismissed}\n{rule}\n{composer}"), Some(Error)),
+            ("banner below label", over(&format!("retrying 2/3 now: 429…\n ✖ 429 Too Many Requests.\n{dismissed}")), Some(Error)),
+            ("retry prose", over("I keep retrying 2/3 in my tests: still failing"), None),
+            ("old banner", over(&format!("{dismissed}\n l1\n l2\n l3\n l4")), None),
+            // 6. A question dialog's `submit  cancel` footer and an ASCII-border selector.
+            ("question dialog", "╭─ Question ─────╮\n│ > Proceed     │\n│   Stop        │\n│ Enter submit  Esc cancel │\n╰───────────────╯".into(), Some(Waiting)),
+            ("input dialog", "╭────────────────────╮\n│ >                  │\n│ ⏎ submit  ⎋ cancel │\n│                    │\n╰────────────────────╯\nCAVEMAN".into(), Some(Waiting)),
+            ("ascii confirmation", "+-- Continue? ----------------+\n| > Yes                      |\n|   No                       |\n| up/down navigate  enter select  esc cancel |\n+----------------------------+".into(), Some(Waiting)),
+            ("draft with footer words", "╭────────────────────╮\n│ Normal draft       │\n│ Enter submit · Esc cancel │\n╰─ Other draft      ─╯".into(), None),
+            // 7. An old error line after a later turn finished.
+            ("old error", over(" Error: Retry failed after 10 attempts: …\n OK\n Done.\n Next\n Final"), None),
+            ("recent error", over(" Error: Retry failed after 10 attempts: …\n OK"), Some(Error)),
+            // Two or three markers on one screen: the lowest decides.
+            ("selector, activity, selector", format!("{selector}\n⎋ Running tests\n{selector}"), Some(Waiting)),
+            ("error, selector, activity, selector", format!("{error}\n{selector}\n⎋ Running tests\n{selector}"), Some(Waiting)),
+            ("approval, loader, approval", format!("{approval}\n⠋ Working… ⟦esc⟧\n{approval}"), Some(Waiting)),
+            ("selector then composer", format!("{selector}\n{composer}"), None),
+            ("selector, error, OK, composer", format!("{selector}\n{error}\n OK\n{composer}"), Some(Error)),
+            ("approval, error, OK, composer", format!("{approval}\n{error}\n OK\n{composer}"), Some(Error)),
+            ("failed then symbolic", format!("{failed}\n{sym}"), Some(Running)),
+            ("error then symbolic", format!("{error}\n{sym}"), Some(Running)),
+            ("error then wrapped symbolic", format!("{error}\n◐ Locating audit config files\n ⟦esc⟧"), Some(Running)),
+            ("error, symbolic, composer", format!("{error}\n{sym}\n{composer}"), Some(Running)),
+            ("banner then symbolic", format!("{dismissed}\n{sym}"), Some(Running)),
+            ("error then ascii loader", format!("{error}\n/ Running requested echo probe [esc]"), Some(Running)),
+            ("error then star loader", format!("{failed}\n✦ Locating audit config files ⟦esc⟧"), Some(Running)),
+            ("error then dash loader", format!("{failed}\n- Locating audit config files ⟦esc⟧"), Some(Running)),
+            ("error then pipe loader", format!("{failed}\n| Locating audit config files ⟦esc⟧"), Some(Running)),
+            ("error then backslash loader", format!("{failed}\n\\ Locating audit config files ⟦esc⟧"), Some(Running)),
+            ("star loader then error", format!("✦ Locating audit config files ⟦esc⟧\n{failed}"), Some(Error)),
+            ("loader then narrow ask panel", "⠹ Reading audit fixtures ⟨esc⟩\n│ Enter submit · ↑/↓ scroll · Esc              │\n╰──────────────────────────────────────────────╯".into(), Some(Waiting)),
+            ("star loader then approval", format!("✦ Locating audit config files ⟦esc⟧\n{approval}"), Some(Waiting)),
+            ("symbolic then error", format!("{sym}\n{error}"), Some(Error)),
+            ("approval, symbolic, composer", format!("{approval}\n{sym}\n{composer}"), Some(Running)),
+            ("selector then two-row activity", format!("{selector}\n{statusline}"), Some(Running)),
+            ("selector, error, activity", format!("{selector}\n{error}\n{statusline}\n❯\n╰─"), Some(Running)),
+            ("ask above composer", format!("{ask}\n{composer}"), Some(Waiting)),
+            ("ask, loader, composer", format!("{ask}\n⠋ Working… ⟦esc⟧\n{composer}"), Some(Running)),
+            ("ascii then composer", format!("{ascii}\n{composer}"), None),
+            ("ascii, loader, composer", format!("{ascii}\n⠋ Working… ⟦esc⟧\n{composer}"), Some(Running)),
+            ("question then composer", format!("{question}\n{composer}"), None),
+            ("question, loader, composer", format!("{question}\n⠋ Working… ⟦esc⟧\n{composer}"), Some(Running)),
+            ("error then question", format!("{error}\n{question}"), Some(Waiting)),
+            ("selector then retry label", format!("{selector}\nretrying 2/3 now: 429 Too Many Requests"), Some(Running)),
+            // OMP 19.5 ask forms, which core's detector does not name: live above the
+            // composer, answered once a newer marker is below.
+            ("form above composer", format!("{form}\n{composer}"), Some(Waiting)),
+            ("choice above composer", format!("{choice}\n{composer}"), Some(Waiting)),
+            ("loader above form", format!("⠋ Working… ⟦esc⟧\n{form}"), Some(Waiting)),
+            ("form then statusline", format!("{form}\n{statusline}"), Some(Running)),
+            ("form then interrupt row", format!("{form}\n  ⎋ Running tests\n── ⚙ 1 · Test · ⏱ 4s ──\n⠦ 5s · 🖥 host"), Some(Running)),
+            ("form then retry label", format!("{form}\nretrying 2/3 now: 429 Too Many Requests"), Some(Running)),
+            ("form then processing", format!("{form}\nProcessing… ⟦esc⟧"), Some(Running)),
+            ("form then loader", format!("{form}\n⠋ Working… ⟦esc⟧\n{composer}"), Some(Running)),
+            ("form then ascii loader", format!("{form}\n- Running requested echo probe [esc]"), Some(Running)),
+            ("form then error", format!("{form}\n{error}"), Some(Error)),
+            ("choice then statusline", format!("{choice}\n{statusline}"), Some(Running)),
+            // A question the user hid stays pending until a new turn runs.
+            ("hidden ask", format!("  Esc Busy\nAsk hidden: Continue? · Finish or clear the current prompt to answer · Alt+J show · Esc cancel\n{composer}"), Some(Waiting)),
+            ("hidden ask, short", format!("  Esc Busy\nAsk hidden: Continue? · Alt+H/Enter show · Esc cancel\n{composer}"), Some(Waiting)),
+            ("hidden timed ask", format!("  Esc Busy\nAsk (60s) hidden: ……\n{composer}"), Some(Waiting)),
+            ("activity below hidden ask", "Ask hidden: Continue? · Alt+H/Enter show · Esc cancel\n\n  Esc New work\n ⠋ 2s > model\n╰─".into(), Some(Running)),
+            ("hidden ask above blocked band", "  Esc Busy\nAsk hidden: Continue? · Alt+H/Enter show · Esc cancel\n ⠋ 1s > model\n╰─ Draft".into(), Some(Waiting)),
+            // Any loader below any prompt footer is a new turn; a prompt below it is live.
+            ("ask footer then star loader", format!("{footer}\n✦ Locating files ⟦esc⟧"), Some(Running)),
+            ("form then star loader", format!("{form}\n✦ Locating files ⟦esc⟧\n{composer}"), Some(Running)),
+            ("form then slash loader", format!("{form}\n/ Locating files [esc]\n{composer}"), Some(Running)),
+            ("form then pipe loader", format!("{form}\n| Locating files [esc]\n{composer}"), Some(Running)),
+            ("selector then processing", format!("{selector}\nProcessing… ⟦esc⟧"), Some(Running)),
+            ("selector then nerd font interrupt row", format!("{selector}\n\u{f12b7} Running tests\n⠏ 1s · 🖥 host"), Some(Running)),
+            ("processing then selector", format!("Processing… ⟦esc⟧\n{selector}"), Some(Waiting)),
+            ("selector above nerd font blocked band", format!("{selector}\n  \u{f12b7} Waiting\n╭── ⠋ 16s > model status ─╮\n╰─"), Some(Waiting)),
+            ("ask footer then banner", format!("{footer}\n ✖ 429 Too Many Requests.\n{dismissed}"), Some(Error)),
+            // Extension footer rows below the composer push every marker up.
+            ("ascii ask above footer rows", format!("+- Ask --------+\n| preview line |\n+--------------+\n| Space toggle · Enter next · Tab/Left/Right question · Esc cancel |\n+--------------+\n{plugin}"), Some(Waiting)),
+            ("nerd font ask above footer rows", format!("╭─ Ask (9s) ───╮\n│ preview line │\n├──────────────┤\n│ \u{f1050} toggle · \u{f0311} next · \u{f12b7} cancel │\n╰──────────────╯\n{plugin}"), Some(Waiting)),
+            ("resume picker above footer rows", format!("╭─ Resume Session ───╮\n│ > Saved task │\n│ [⏎ select · ⇥ current folder · ⎋ cancel] │\n╰────────────────────╯\n{plugin}"), Some(Waiting)),
+            ("paste question above footer rows", format!("  Esc Busy\n╭─ Question ─────╮\n│ > Proceed     │\n│ Esc to paste inline │\n╰───────────────╯\n{plugin}"), Some(Waiting)),
+            ("wrapped dismissal above footer rows", format!("--------------------\n ✘ Provider denied request\n Dismissed when you\n send your next\n message.\n--------------------\n pi > model\n╰─\n{plugin}"), Some(Error)),
+            ("long countdown below banner", format!("--------------------\n AOE failure\n{dismissed}\n--------------------\n\n ⠋ Retrying (1/2) in 2h30m…\n\n╰─\n{plugin}"), Some(Running)),
+            ("compaction below banner", format!("--------------------\n AOE failure\n{dismissed}\n--------------------\n\n ⠋ Auto server compaction…\n\n╰─\n{plugin}"), Some(Running)),
+            ("remapped cancel hint below banner", format!("--------------------\n AOE failure\n{dismissed}\n--------------------\n\n ⠋ Compacting context... (q to cancel)\n π > model\n╰─\n{plugin}"), Some(Running)),
+            ("interrupt row without timer", format!("Output\n\n  ⎋ Any activity label\n\n╰─\n{plugin}"), Some(Running)),
+            ("timer above footer rows", format!("Output\n\n  Esc Busy\n ⠋ 1s > model\n╰─\n{plugin}"), Some(Running)),
+            ("retry key hint", format!("Output\n\n  Ctrl+R to retry\n\n╰─\n{plugin}"), None),
+            ("error quoted in a draft", format!("╭── pi > model ──╮\n│ Error: Retry budget exhausted after 10 retries │\n╰─ F5 to retry ─╯\n{plugin}"), None),
+        ];
+        // An idle rule and no match both read idle on the host.
+        for (name, screen, expected) in cases {
+            assert_eq!(
+                declared_status(pane, &screen).unwrap_or(Idle),
+                expected.unwrap_or(Idle),
+                "{name}:\n{screen}"
+            );
         }
     }
 }
